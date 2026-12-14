@@ -11,6 +11,9 @@ export interface P2PEngineTelemetry {
   name: string;
   status: 'FORMAT_LOCKED_LIVE' | 'STANDBY';
   formatsPreserved: true;
+  executionMode: 'ASSIST_ONLY';
+  fiatSettlementRequiresHuman: true;
+  cryptoReleaseRequiresHuman: true;
   lastScanAt: number | null;
   bestSpreadPct: number | null;
   verifiedMerchantCount: number;
@@ -46,6 +49,9 @@ export function getP2PEngineTelemetry(): P2PEngineTelemetry {
     name: 'P2P Engine (Format Preserved)',
     status: lastSnapshot ? 'FORMAT_LOCKED_LIVE' : 'STANDBY',
     formatsPreserved: true,
+    executionMode: 'ASSIST_ONLY',
+    fiatSettlementRequiresHuman: true,
+    cryptoReleaseRequiresHuman: true,
     lastScanAt,
     bestSpreadPct: lastSnapshot ? lastSnapshot.summary.grossSpreadPct : null,
     verifiedMerchantCount: lastSnapshot ? lastSnapshot.summary.verifiedMerchantCount : 0,

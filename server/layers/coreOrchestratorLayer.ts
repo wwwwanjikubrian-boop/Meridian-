@@ -48,6 +48,13 @@ import {
   type PostTradeShieldTelemetry,
 } from './postTradeShieldLayer.ts';
 import {
+  recordMonitoringObservation,
+  getContinuousMonitoringSnapshot,
+} from './continuousMonitoringLayer.ts';
+import { getRealtimeStreamStats } from './realtimeStreamLayer.ts';
+import { getFuturesProtectionHalt } from './automationExecutorLayer.ts';
+import { getRiskPolicy } from '../binanceService.ts';
+import {
   generateExecutiveReport,
   getReporterEngineTelemetry,
   type ExecutiveSystemReport,
@@ -72,13 +79,17 @@ export interface CoreEngineArchitectureSnapshot {
     reporter: ReporterEngineTelemetry;
   };
   report: ExecutiveSystemReport;
+  monitoring: ReturnType<typeof getContinuousMonitoringSnapshot>;
 }
 
 let spotWarmTimer: NodeJS.Timeout | null = null;
 let spotScanInProgress = false;
+let monitoringTimer: NodeJS.Timeout | null = null;
 
 export function bootCoreEngineOrchestrator(): void {
   startHighSpeedCollector();
+  runMonitoringHeartbeat();
+  if (!monitoringTimer) monitoringTimer = setInterval(runMonitoringHeartbeat, 15_000);
   // Non-blocking background Spot Engine Buy/Sell Zone refresh every 90s
   setTimeout(() => {
     void triggerSpotEngineBackgroundRefresh();
@@ -91,6 +102,7 @@ export function bootCoreEngineOrchestrator(): void {
 }
 
 export function shutdownCoreEngineOrchestrator(): void {
+  if (monitoringTimer) { clearInterval(monitoringTimer); monitoringTimer = null; }
   if (spotWarmTimer) {
     clearInterval(spotWarmTimer);
     spotWarmTimer = null;
@@ -108,6 +120,28 @@ async function triggerSpotEngineBackgroundRefresh(): Promise<void> {
   } finally {
     spotScanInProgress = false;
   }
+}
+
+function runMonitoringHeartbeat(): void {
+  const now = Date.now();
+  const streams = getRealtimeStreamStats();
+  const protectionHalt = getFuturesProtectionHalt();
+  const policy = getRiskPolicy();
+  recordMonitoringObservation({
+    component: 'BINANCE_CONNECTION', timestamp: now,
+    connected: streams.futuresWsConnected,
+    details: `env=${streams.env}; futuresWs=${streams.futuresWsConnected}; spotWs=${streams.spotWsConnected}`,
+  });
+  recordMonitoringObservation({
+    component: 'MARKET_DATA', timestamp: now,
+    dataAgeMs: streams.lastTickAt ? Math.max(0, now - streams.lastTickAt) : Number.MAX_SAFE_INTEGER,
+    details: `trackedSymbols=${streams.trackedSymbols}; messagesPerSec=${streams.upstreamMessagesPerSec}`,
+  });
+  recordMonitoringObservation({
+    component: 'RISK_ENGINE', timestamp: now,
+    riskEngineEnabled: Boolean(policy),
+    details: protectionHalt.active ? `Futures protection halt active: ${protectionHalt.reason ?? 'manual review required'}` : 'Risk policy loaded; per-position protection verification remains separately required.',
+  });
 }
 
 export function ensureCoreOrchestratorWatchdog(): boolean {
@@ -150,5 +184,6 @@ export async function getUnifiedArchitectureSnapshot(opts?: {
       reporter: getReporterEngineTelemetry(),
     },
     report,
+    monitoring: getContinuousMonitoringSnapshot(),
   };
 }

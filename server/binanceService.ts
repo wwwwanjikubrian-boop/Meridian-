@@ -1690,7 +1690,7 @@ export async function fetchLiveKlines(
   if (!VALID_KLINE_INTERVALS.has(interval)) {
     return { ok: false, status: 400, error: 'Invalid kline interval.' };
   }
-  const limit = Math.max(10, Math.min(200, Math.round(Number.isFinite(limitRaw) ? limitRaw : 64)));
+  const limit = Math.max(10, Math.min(1000, Math.round(Number.isFinite(limitRaw) ? limitRaw : 64)));
   const cfg = getEnvConfig();
   const cacheKey = `${cfg.env}:${market}:${cleanSym}:${interval}:${limit}`;
   const klineTtl = getKlineCacheTtlMs(interval);
@@ -4926,11 +4926,59 @@ export async function updateFuturesPositionTpSl(input: {
     results.push(r);
   }
 
+  // A successful POST response only means Binance accepted the request.
+  // Re-read the account and require the protection to be visible on the open
+  // position before reporting it as protected. This prevents false-positive
+  // Telegram/UI messages when an algo order is rejected, orphaned, or absent.
+  if (results.some((r) => !r.status.startsWith('ERR:'))) {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const verifySnap = await fetchBinanceAccountSnapshot();
+    const verifyPos = verifySnap.futuresPositions.find((p) => p.symbol === cleanSym && p.side === pos.side);
+    const verifyOrders = verifySnap.openOrders.filter(
+      (o) =>
+        o.market === 'FUTURES' &&
+        o.symbol === cleanSym &&
+        o.side.toUpperCase() === closeSide &&
+        (!o.positionSide || o.positionSide === 'BOTH' || o.positionSide.toUpperCase() === pos.side) &&
+        ['NEW', 'ACCEPTED', 'PENDING_NEW', 'PARTIALLY_FILLED'].includes(String(o.status).toUpperCase())
+    );
+
+    for (const result of results) {
+      if (result.status.startsWith('ERR:')) continue;
+      const isSl = result.type === 'SL';
+      const positionPrice = isSl ? verifyPos?.stopLoss : verifyPos?.takeProfit;
+      const matchingOrder = verifyOrders.find((o) => {
+        if (result.orderId && o.orderId === result.orderId) return true;
+        const orderType = String(o.type).toUpperCase();
+        const correctKind = isSl
+          ? orderType.includes('STOP') && !orderType.includes('TAKE_PROFIT')
+          : orderType.includes('TAKE_PROFIT') || orderType === 'LIMIT';
+        const observedPrice = Number(o.stopPrice || o.price || 0);
+        const tolerance = Math.max(Number(tickSize) || 0.01, result.price * 0.000001);
+        return correctKind && observedPrice > 0 && Math.abs(observedPrice - result.price) <= tolerance;
+      });
+      const tolerance = Math.max(Number(tickSize) || 0.01, result.price * 0.000001);
+      // A linked position field is useful only when it matches the requested
+      // trigger price. A stale, older SL/TP must not verify a newly requested leg.
+      const positionShowsProtection =
+        typeof positionPrice === 'number' &&
+        positionPrice > 0 &&
+        Math.abs(positionPrice - result.price) <= tolerance;
+      if (!verifyPos || (!matchingOrder && !positionShowsProtection)) {
+        result.status = `ERR:UNVERIFIED - Binance did not confirm active ${result.type} protection`;
+      } else {
+        result.status = `VERIFIED - ${matchingOrder?.status ?? 'linked to open position'}`;
+        if (!result.orderId && matchingOrder?.orderId) result.orderId = matchingOrder.orderId;
+      }
+    }
+  }
+
   const allErr = results.every((r) => r.status.startsWith('ERR:'));
+  const anyUnverified = results.some((r) => r.status.startsWith('ERR:UNVERIFIED'));
   const cfg = getEnvConfig();
   const entry = pushAudit({
     action: 'POLICY_UPDATE',
-    status: allErr ? 'ERROR' : 'OK',
+    status: allErr || anyUnverified ? 'ERROR' : 'OK',
     env: cfg.env,
     automated: Boolean(input.automated),
     market: 'FUTURES',
@@ -4939,7 +4987,7 @@ export async function updateFuturesPositionTpSl(input: {
     summary: `${input.automated ? 'Auto-attached' : 'Updated'} Binance TP/SL on ${cleanSym} ${pos.side}: ${results.map((r) => `${r.type} $${r.price} [${r.status}]`).join(' · ')}`,
   });
 
-  if (allErr) {
+  if (allErr || anyUnverified) {
     return { ok: false, error: results.map((r) => `${r.type}: ${r.status}`).join(' | ') };
   }
   return { ok: true, protectiveOrders: results, entry };

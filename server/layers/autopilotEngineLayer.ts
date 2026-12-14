@@ -77,6 +77,7 @@ import { confirmTradeCandidate } from './confirmationEngineLayer.ts';
 import {
   dispatchConfirmedFuturesTicket,
   dispatchConfirmedStockTicket,
+  getFuturesProtectionHalt,
 } from './automationExecutorLayer.ts';
 import {
   configurePostTradeShieldCallbacks,
@@ -1093,10 +1094,10 @@ function createDefaultConfig(): AutopilotConfig {
     enabled: false,
     executionMode: 'AUTO',
     intervalSec: 180, // 3-minute 24/7 loop (polite on Binance & Yahoo weights)
-    marketScope: 'BOTH', // Futures + US Stocks / ETFs (Spot automation suspended)
+    marketScope: 'FUTURES', // Binance Futures only; Spot is signals-only and P2P is assistance-only
     symbols: [...DEFAULT_WATCHLIST],
     stockSymbols: [...DEFAULT_STOCK_WATCHLIST],
-    scanFullMarketUniverse: true, // Stage-1 scans Binance Futures + US Stocks/ETFs automatically
+    scanFullMarketUniverse: true, // Stage-1 scans Binance Futures universe only
     lossMinimizationEnabled: true,
     maxSpreadBps: 12,
     blockOverextendedEntries: true,
@@ -1247,14 +1248,11 @@ function sanitizeStockSymbols(raw: unknown, fallback: string[]): string[] {
 }
 
 function normalizeConfigPatch(base: AutopilotConfig, patch: Partial<AutopilotConfig> & { marketScope?: string }): AutopilotConfig {
-  // Automated Spot trading is suspended; migrate any persisted 'SPOT' scope to 'STOCKS'
-  const rawScope = String(patch.marketScope ?? '').toUpperCase();
-  const scope: AutopilotMarketScope =
-    rawScope === 'SPOT'
-      ? 'STOCKS'
-      : rawScope === 'FUTURES' || rawScope === 'STOCKS' || rawScope === 'BOTH'
-        ? (rawScope as AutopilotMarketScope)
-        : base.marketScope;
+  // TradeSphere is Binance-only. The automated autopilot is Binance Futures-only;
+  // Spot remains analysis/signals-only and P2P remains assistance-only.
+  // Ignore stale UI/client values such as STOCKS or BOTH rather than allowing
+  // a persisted setting to re-enable non-Binance automation.
+  const scope: AutopilotMarketScope = 'FUTURES';
   const policy = getRiskPolicy();
   const maxNotional = Math.max(10, Math.min(1000, policy.maxOrderNotionalUsdt || 500));
   const maxLev = Math.max(1, Math.min(10, policy.maxLeverage || 5));
@@ -2896,8 +2894,8 @@ async function scanAllSignals(
   scope: AutopilotMarketScope,
   cfg: AutopilotConfig
 ): Promise<{ signals: UpgradedStrongSignal[]; signalMap: Map<string, UpgradedStrongSignal> }> {
-  const includeFutures = scope === 'FUTURES' || scope === 'BOTH';
-  const includeStocks = scope === 'STOCKS' || scope === 'BOTH';
+  const includeFutures = true;
+  const includeStocks = false; // Binance-only product boundary
 
   const futTasks: Array<{ symbol: string; market: 'FUTURES'; meta?: UniverseScanCandidate }> = [];
   const stockTasks: Array<{ symbol: string }> = [];
@@ -4043,8 +4041,8 @@ export async function runAutopilotCycle(opts?: {
 
     // Stage 1: Specialized Market Engines (Scanning First -> Sub-Second Collector)
     let universeStats: UniverseScanStats | null = null;
-    const includeFutures = config.marketScope === 'FUTURES' || config.marketScope === 'BOTH';
-    const includeStocks = config.marketScope === 'STOCKS' || config.marketScope === 'BOTH';
+    const includeFutures = true;
+    const includeStocks = false; // Binance-only product boundary
 
     const futStage1 = includeFutures
       ? await scanFuturesUniverseStage1({
@@ -4150,7 +4148,8 @@ export async function runAutopilotCycle(opts?: {
       !policy.killSwitchActive &&
       !dailyLossStopBreached &&
       (trigger === 'manual' || config.enabled);
-    const canExecuteFuturesAuto = canBaseAuto && envCfg.keysConfigured && policy.autoExecEnabled;
+    const canExecuteFuturesAuto =
+      canBaseAuto && envCfg.keysConfigured && policy.autoExecEnabled && !getFuturesProtectionHalt().active;
     const canExecuteStockAuto = canBaseAuto;
     const canExecuteAnyAuto = canExecuteFuturesAuto || canExecuteStockAuto;
 
@@ -4826,7 +4825,7 @@ export function ensureAutopilotWatchdog(): boolean {
     ensureProtectionGuardLoop();
     recovered = true;
   }
-  if (!config.enabled || policy.killSwitchActive || (!envCfg.keysConfigured && config.marketScope !== 'STOCKS')) {
+  if (!config.enabled || policy.killSwitchActive || (!envCfg.keysConfigured)) {
     return recovered;
   }
   if (!timerHandle) {
@@ -4855,11 +4854,11 @@ export function startAutopilotEngine():
       error: 'Emergency Kill Switch is active. Disarm it before starting the 24/7 Autopilot.',
     };
   }
-  if (!envCfg.keysConfigured && config.marketScope !== 'STOCKS') {
+  if (!envCfg.keysConfigured) {
     return {
       ok: false,
       statusCode: 503,
-      error: 'Configure BINANCE_API_KEY and BINANCE_API_SECRET in server Secrets for Futures automation (or switch scope to STOCKS ONLY).',
+      error: 'Configure Binance demo/testnet API credentials in server Secrets before enabling Futures demo automation.',
     };
   }
 
@@ -4880,7 +4879,7 @@ export function startAutopilotEngine():
     kind: 'ENGINE_STATE',
     severity: 'ok',
     title: '24/7 Autopilot STARTED',
-    detail: `Scanning ${config.symbols.length} Futures + ${config.stockSymbols.length} Stocks every ${config.intervalSec}s (${config.marketScope}) · Min score ${config.minSignalScore}/100 · Capital protection ${config.protectCapitalEnabled ? (config.dryRunProtectionOnly ? 'DRY-RUN' : 'ACTIVE') : 'OFF'}.`,
+    detail: `Scanning ${config.symbols.length} Binance Futures symbols every ${config.intervalSec}s (FUTURES) · Min score ${config.minSignalScore}/100 · Capital protection ${config.protectCapitalEnabled ? (config.dryRunProtectionOnly ? 'DRY-RUN' : 'ACTIVE') : 'OFF'}.`,
   });
   pushAudit({
     action: 'POLICY_UPDATE',
@@ -5531,7 +5530,7 @@ export function getAutopilotStatus(opts?: { authenticated?: boolean }): Autopilo
 
   let engineState: AutopilotStatusSnapshot['engineState'] = 'STANDBY';
   if (policy.killSwitchActive) engineState = 'HALTED_KILL_SWITCH';
-  else if (degradedPaused) engineState = 'DEGRADED_PAUSED';
+  else if (getFuturesProtectionHalt().active || degradedPaused) engineState = 'DEGRADED_PAUSED';
   else if (config.enabled && dailyLossStopBreached) engineState = 'DRAWDOWN_PAUSED';
   else if (config.enabled) engineState = 'RUNNING_24_7';
 
@@ -5760,7 +5759,7 @@ export async function getBot2LiveSnapshotText(symbolQuery?: string): Promise<str
 
   const lines: string[] = [];
   lines.push(
-    `ENGINE: ${config.enabled ? 'RUNNING 24/7' : 'STANDBY'} | Mode=${config.executionMode} | Scope=${config.marketScope} (Spot auto suspended -> manual Buy/Sell guides; Futures & US Stocks fully automated) | Env=${envCfg.env.toUpperCase()} | Keys=${envCfg.keysConfigured ? 'READY' : 'UNSET'} | KillSwitch=${policy.killSwitchActive ? 'ON' : 'OFF'}`
+    `ENGINE: ${config.enabled ? 'RUNNING 24/7' : 'STANDBY'} | Mode=${config.executionMode} | Scope=${config.marketScope} (Binance-only: Futures demo automation; Spot signals-only; P2P assistance-only) | Env=${envCfg.env.toUpperCase()} | Keys=${envCfg.keysConfigured ? 'READY' : 'UNSET'} | KillSwitch=${policy.killSwitchActive ? 'ON' : 'OFF'}`
   );
   lines.push(
     `CAPS & SIZING: Notional=$${config.notionalUsdt} | Leverage=${config.leverage}x | MaxConcurrent=${config.maxConcurrentPositions} | MaxSameDirection=${config.maxSameDirectionPositions} (+1 A+ >=82 score overflow) | MaxDailyTrades=${config.maxDailyTrades}`
@@ -6145,7 +6144,7 @@ export function bootAutopilotEngine(): void {
   }
 
   // Reset any stale armed state if kill switch is active or keys aren't set (unless STOCKS only)
-  if (config.enabled && (policy.killSwitchActive || (!envCfg.keysConfigured && config.marketScope !== 'STOCKS'))) {
+  if (config.enabled && (policy.killSwitchActive || (!envCfg.keysConfigured))) {
     config.enabled = false;
   }
   if (config.enabled) {

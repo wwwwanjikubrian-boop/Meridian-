@@ -37,6 +37,14 @@ import {
   syncBinanceClock,
 } from './server/layers/marketDataLayer.ts';
 import {
+  getInstitutionalMonitoringSnapshot,
+  runInstitutionalBinanceAnalysis,
+} from './server/layers/institutionalAiOrchestratorLayer.ts';
+import {
+  coordinateAutonomousResearch,
+  createBaselineResearchCandidate,
+} from './server/layers/autonomousResearchCoordinationLayer.ts';
+import {
   getRiskPolicy,
   getRuntimeQuotaStats,
   normalizeOrderPayload,
@@ -68,6 +76,7 @@ import {
   recordServerInternalError,
 } from './server/layers/errorCollectionLayer.ts';
 import { runP2PEngineScan } from './server/layers/p2pEngineLayer.ts';
+import { getContinuousMonitoringSnapshot, getContinuousMonitoringHistory } from './server/layers/continuousMonitoringLayer.ts';
 import {
   bootCoreEngineOrchestrator,
   ensureCoreOrchestratorWatchdog,
@@ -503,6 +512,79 @@ async function startServer(): Promise<void> {
     res.json(result.book);
   }));
 
+  // Binance-only quantitative research. This endpoint fetches public Futures candles
+  // server-side and runs research only; it cannot authorize or place orders.
+  app.post('/api/binance/research', requireOperatorAuth, checkExecRateLimit, asyncRoute(async (req, res) => {
+    const symbol = String(req.body?.symbol ?? 'BTCUSDT').trim().toUpperCase();
+    const interval = String(req.body?.interval ?? '15m').trim().toLowerCase();
+    if (!/^[A-Z0-9]{2,18}USDT$/.test(symbol)) {
+      res.status(400).json({ error: 'Only Binance USDT futures symbols are accepted.' });
+      return;
+    }
+    const candleResult = await fetchLiveKlines('FUTURES', symbol, interval, 1000);
+    if (!candleResult.ok) {
+      res.status(candleResult.status).json({ error: candleResult.error, source: 'BINANCE_FUTURES_KLINES' });
+      return;
+    }
+    const now = Date.now();
+    const closedCandles = candleResult.klines.filter(candle =>
+      typeof candle.closeTime === 'number' ? candle.closeTime < now : candle.time < now - 60_000
+    );
+    const newestCandle = closedCandles[closedCandles.length - 1];
+    const newestClosedCandleAgeMs = newestCandle
+      ? Math.max(0, now - (newestCandle.closeTime ?? newestCandle.time))
+      : Number.POSITIVE_INFINITY;
+    const riskPolicy = getRiskPolicy();
+    const report = coordinateAutonomousResearch({
+      symbol,
+      candles: closedCandles,
+      candidates: [createBaselineResearchCandidate()],
+      riskReadiness: {
+        riskEngineEnabled: Boolean(riskPolicy),
+        // Deliberately false until Binance active Futures SL/TP verification is
+        // proven end-to-end in the connected runtime. This keeps results research-only.
+        protectiveOrderVerificationAvailable: false,
+        binanceDataSourceConfirmed: true,
+        newestClosedCandleAgeMs,
+      },
+      maxCandleAgeMs: 120_000,
+      runCostStress: true,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ...report, binanceEnvironment: candleResult.env, candleCount: closedCandles.length });
+  }));
+
+  // Institutional multi-agent analysis: read-only Binance market intelligence.
+  app.get('/api/binance/intelligence', requireOperatorAuth, checkExecRateLimit, asyncRoute(async (req, res) => {
+    const market = String(req.query.market ?? 'FUTURES').toUpperCase() === 'SPOT' ? 'SPOT' : 'FUTURES';
+    const symbol = String(req.query.symbol ?? 'BTCUSDT').trim().toUpperCase();
+    const interval = String(req.query.interval ?? '15m').trim().toLowerCase();
+    const [candleResult, depthResult] = await Promise.all([
+      fetchLiveKlines(market, symbol, interval, 200),
+      fetchLiveOrderBook(market, symbol, 20),
+    ]);
+    if (!candleResult.ok) {
+      res.status(candleResult.status).json({ error: candleResult.error, source: 'BINANCE_KLINES' });
+      return;
+    }
+    if (!depthResult.ok) {
+      res.status(depthResult.status).json({ error: depthResult.error, source: 'BINANCE_ORDER_BOOK' });
+      return;
+    }
+    const dataAgeMs = Math.max(0, Date.now() - candleResult.fetchedAt);
+    const result = runInstitutionalBinanceAnalysis({
+      symbol,
+      market: market === 'FUTURES' ? 'BINANCE_FUTURES' : 'BINANCE_SPOT',
+      timeframe: interval,
+      klines: candleResult.klines,
+      orderBook: depthResult.book,
+      dataAgeMs,
+      maxDataAgeMs: 15_000,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ...result, binanceEnvironment: candleResult.env });
+  }));
+
   app.get('/api/binance/recent-trades', asyncRoute(async (req, res) => {
     const market = String(req.query.market ?? 'SPOT').toUpperCase() === 'FUTURES' ? 'FUTURES' : 'SPOT';
     const symbol = String(req.query.symbol ?? 'BTCUSDT').trim().toUpperCase();
@@ -618,40 +700,16 @@ async function startServer(): Promise<void> {
     res.json(result.data);
   }));
 
-  // Phase 4: Live US Stocks & ETFs quotes + USD/KES FX + market session status
-  app.get('/api/markets/equities/quotes', asyncRoute(async (req, res) => {
-    const rawSyms = typeof req.query.symbols === 'string' ? req.query.symbols : '';
-    const list = rawSyms
-      ? rawSyms
-          .split(',')
-          .map((s) => s.trim().toUpperCase())
-          .filter(Boolean)
-      : undefined;
-    const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
-    const data = await fetchLiveEquitiesQuotes(list, fresh);
+  // Binance-only product boundary: legacy equity and third-party broker routes
+  // remain as explicit 410 responses so stale clients cannot silently use them.
+  app.all(['/api/markets/equities/quotes', '/api/markets/equities/chart', '/api/brokers/status'], (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(data);
-  }));
-
-  // Phase 4: Live US Stock / ETF OHLCV candlestick history
-  app.get('/api/markets/equities/chart', asyncRoute(async (req, res) => {
-    const symbol = String(req.query.symbol ?? 'NVDA').trim().toUpperCase();
-    const interval = String(req.query.interval ?? '1h').trim().toLowerCase();
-    const result = await fetchLiveEquityChart(symbol, interval);
-    if (!result.ok) {
-      res.status(result.status).json({ error: result.error });
-      return;
-    }
-    res.json(result);
-  }));
-
-  // Phase 4: Multi-broker connection status & live read-only reachability probes
-  app.get('/api/brokers/status', asyncRoute(async (req, res) => {
-    const runProbe = req.query.probe === '1' || req.query.probe === 'true';
-    const data = await getMultiBrokerStatus(runProbe);
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(data);
-  }));
+    res.status(410).json({
+      ok: false,
+      code: 'BINANCE_ONLY',
+      error: 'This endpoint is retired. TradeSphere supports Binance products only.',
+    });
+  });
 
   // Sub-second Server-Sent Events (SSE) fanned out from Binance Demo/Testnet WebSockets
   app.get('/api/binance/stream/markets', (req, res) => {
@@ -956,6 +1014,17 @@ async function startServer(): Promise<void> {
 
   app.get('/api/ai/status', (_req, res) => {
     res.json({ ok: true, configured: isAiAnalystConfigured() });
+  });
+
+  app.get('/api/ai/monitoring', requireOperatorAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      institutional: getInstitutionalMonitoringSnapshot(),
+      continuous: getContinuousMonitoringSnapshot(),
+      history: getContinuousMonitoringHistory(50),
+      scope: 'BINANCE_FOCUSED',
+      executionMode: 'DEMO_FIRST',
+    });
   });
 
   app.post(
@@ -1489,17 +1558,12 @@ async function startServer(): Promise<void> {
       res.setHeader('Cache-Control', 'no-store');
       const symbol = typeof req.body?.symbol === 'string' ? req.body.symbol.trim().toUpperCase() : '';
       const rawMarket = typeof req.body?.market === 'string' ? req.body.market.trim().toUpperCase() : 'FUTURES';
-      if (rawMarket === 'SPOT') {
-        res.status(400).json({ error: 'Automated Spot trading is suspended. Analyze Futures pairs or US Stocks/ETFs instead.' });
+      if (rawMarket !== 'FUTURES') {
+        res.status(400).json({ error: 'TradeSphere is Binance-only. This endpoint accepts Binance Futures analysis only; Spot is signals-only and P2P is assistance-only.' });
         return;
       }
-      const market = rawMarket === 'STOCKS' ? 'STOCKS' : 'FUTURES';
-      if (market === 'STOCKS') {
-        if (!/^[A-Z0-9]{1,12}$/.test(symbol)) {
-          res.status(400).json({ error: 'Valid Stock/ETF ticker (e.g. NVDA, AAPL, SPY) is required.' });
-          return;
-        }
-      } else if (!/^[A-Z0-9]{4,18}$/.test(symbol)) {
+      const market = 'FUTURES' as const;
+      if (!/^[A-Z0-9]{4,18}$/.test(symbol)) {
         res.status(400).json({ error: 'Valid Binance Futures symbol (e.g. BTCUSDT) is required.' });
         return;
       }
@@ -1574,7 +1638,11 @@ async function startServer(): Promise<void> {
     }
     const body = req.body as Record<string, unknown>;
     const rawMarket = typeof body.market === 'string' ? body.market.trim().toUpperCase() : 'FUTURES';
-    const market = rawMarket === 'STOCKS' ? 'STOCKS' : rawMarket === 'SPOT' ? 'SPOT' : 'FUTURES';
+    if (rawMarket !== 'FUTURES') {
+      res.status(400).json({ error: 'Only Binance Futures orders can enter the approval queue. Spot is signals-only; P2P settlement and release remain manual.' });
+      return;
+    }
+    const market = 'FUTURES' as const;
     const result = queueOrderForApproval({
       symbol: typeof body.symbol === 'string' ? body.symbol : '',
       market,
@@ -1603,16 +1671,10 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, item: result.item, status: getAutopilotStatus({ authenticated: true }) });
   });
 
-  app.post('/api/autopilot/stocks/:id/close', requireOperatorAuth, checkExecRateLimit, asyncRoute(async (req, res) => {
+  app.all('/api/autopilot/stocks/:id/close', requireOperatorAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const id = String(req.params.id ?? '').trim();
-    const result = await closeAutomatedStockPosition(id);
-    if (!result.ok) {
-      res.status(result.statusCode).json({ error: result.error });
-      return;
-    }
-    res.json({ ...result, status: getAutopilotStatus({ authenticated: true }) });
-  }));
+    res.status(410).json({ ok: false, code: 'BINANCE_ONLY', error: 'Stock automation has been retired. TradeSphere supports Binance only.' });
+  });
 
   app.post('/api/autopilot/approvals/:id/approve', requireOperatorAuth, checkExecRateLimit, asyncRoute(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

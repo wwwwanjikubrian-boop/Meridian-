@@ -1,0 +1,6 @@
+{
+  "name": "Trading Ultimate Pro",
+  "description": "Unified Binance trading command centre with real-time financial management, 24-hour performance analytics, Futures, Spot, Stock, P2P (KES/USDT), and AI market intelligence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

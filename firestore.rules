@@ -1,0 +1,1709 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =========================================================================
+    // PILLAR 1: GLOBAL SAFETY NET (Default Deny Catch-All)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // REUSABLE HARDENED PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email == 'macfyrem28@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && (
+          isBootstrapAdmin()
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function userParentExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function userParentExistsOrCreated(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function userParentActive(userId) {
+      return userParentExists(userId)
+        && get(/databases/$(database)/documents/users/$(userId)).data.accountStatus != 'suspended';
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // =========================================================================
+    // PILLAR 2: VALIDATION BLUEPRINTS (Verbatim firebase-blueprint.json bounds)
+    // =========================================================================
+    function isValidUserProfile(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'role',
+          'accountStatus',
+          'preferredCurrency',
+          'timezone',
+          'experienceLevel',
+          'tradingMode',
+          'onboardingCompleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'photoUrl',
+          'role',
+          'accountStatus',
+          'preferredCurrency',
+          'timezone',
+          'experienceLevel',
+          'tradingMode',
+          'onboardingCompleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && isValidOptionalString(data, 'photoUrl', 512)
+        && data.role in ['viewer', 'trader', 'manager', 'admin']
+        && data.accountStatus in ['active', 'restricted', 'suspended']
+        && data.preferredCurrency in ['USDT', 'USD', 'KES']
+        && data.timezone is string
+        && data.timezone.size() >= 2
+        && data.timezone.size() <= 64
+        && data.experienceLevel in ['beginner', 'intermediate', 'advanced', 'institutional']
+        && data.tradingMode in ['DEMO', 'LIVE']
+        && data.onboardingCompleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'country', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'mpesaAlias', 'country', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.email is string
+        && data.email.size() <= 160
+        && isValidOptionalString(data, 'phone', 32)
+        && isValidOptionalString(data, 'mpesaAlias', 64)
+        && data.country is string
+        && data.country.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPermissions(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'role',
+          'canTradeSpot',
+          'canTradeFutures',
+          'canTradeStocks',
+          'canTradeP2p',
+          'canUseAiSignals',
+          'canExportReports',
+          'canModifyRiskLimits',
+          'canSwitchLiveMode',
+          'maxLeverageAllowed',
+          'maxDailyLossUsdt',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'role',
+          'canTradeSpot',
+          'canTradeFutures',
+          'canTradeStocks',
+          'canTradeP2p',
+          'canUseAiSignals',
+          'canExportReports',
+          'canModifyRiskLimits',
+          'canSwitchLiveMode',
+          'maxLeverageAllowed',
+          'maxDailyLossUsdt',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.role in ['viewer', 'trader', 'manager', 'admin']
+        && data.canTradeSpot is bool
+        && data.canTradeFutures is bool
+        && data.canTradeStocks is bool
+        && data.canTradeP2p is bool
+        && data.canUseAiSignals is bool
+        && data.canExportReports is bool
+        && data.canModifyRiskLimits is bool
+        && data.canSwitchLiveMode is bool
+        && data.maxLeverageAllowed is number
+        && data.maxLeverageAllowed >= 1
+        && data.maxLeverageAllowed <= 125
+        && data.maxDailyLossUsdt is number
+        && data.maxDailyLossUsdt >= 0
+        && data.maxDailyLossUsdt <= 10000000
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeRecord(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'clientTradeId',
+          'category',
+          'symbol',
+          'side',
+          'quantity',
+          'entryPrice',
+          'notional',
+          'fee',
+          'realizedPnl',
+          'outcome',
+          'env',
+          'executedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'clientTradeId',
+          'category',
+          'symbol',
+          'side',
+          'quantity',
+          'entryPrice',
+          'exitPrice',
+          'leverage',
+          'notional',
+          'fee',
+          'realizedPnl',
+          'outcome',
+          'env',
+          'note',
+          'executedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.clientTradeId is string
+        && data.clientTradeId.size() >= 1
+        && data.clientTradeId.size() <= 80
+        && data.clientTradeId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.category in ['FUTURES', 'SPOT', 'STOCKS', 'P2P', 'TRANSFER']
+        && data.symbol is string
+        && data.symbol.size() >= 1
+        && data.symbol.size() <= 32
+        && data.side in ['LONG', 'SHORT', 'BUY', 'SELL', 'DEPOSIT', 'WITHDRAW']
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000000
+        && data.entryPrice is number && data.entryPrice >= 0 && data.entryPrice <= 100000000
+        && isValidOptionalNumber(data, 'exitPrice', 0, 100000000)
+        && isValidOptionalNumber(data, 'leverage', 1, 125)
+        && data.notional is number && data.notional >= 0 && data.notional <= 1000000000
+        && data.fee is number && data.fee >= 0 && data.fee <= 10000000
+        && data.realizedPnl is number && data.realizedPnl >= -100000000 && data.realizedPnl <= 100000000
+        && data.outcome in ['WIN', 'LOSS', 'NEUTRAL']
+        && data.env in ['demo', 'testnet', 'mainnet']
+        && isValidOptionalString(data, 'note', 400)
+        && data.executedAt is number && data.executedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJournalEntry(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'clientEntryId',
+          'symbol',
+          'market',
+          'side',
+          'timeframe',
+          'strategy',
+          'emotion',
+          'rating',
+          'entryPrice',
+          'pnlUsdt',
+          'outcome',
+          'followedPlan',
+          'mistakes',
+          'entryReason',
+          'exitReason',
+          'lesson',
+          'mode',
+          'loggedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'clientEntryId',
+          'symbol',
+          'market',
+          'side',
+          'timeframe',
+          'strategy',
+          'emotion',
+          'rating',
+          'entryPrice',
+          'exitPrice',
+          'stopLoss',
+          'takeProfit',
+          'riskAmountUsdt',
+          'pnlUsdt',
+          'outcome',
+          'followedPlan',
+          'mistakes',
+          'entryReason',
+          'exitReason',
+          'lesson',
+          'mode',
+          'loggedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.clientEntryId is string
+        && data.clientEntryId.size() >= 1
+        && data.clientEntryId.size() <= 80
+        && data.clientEntryId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.market in ['FUTURES', 'SPOT', 'STOCKS', 'P2P']
+        && data.side in ['LONG', 'SHORT', 'BUY', 'SELL']
+        && data.timeframe is string && data.timeframe.size() >= 1 && data.timeframe.size() <= 12
+        && data.strategy is string && data.strategy.size() >= 1 && data.strategy.size() <= 40
+        && data.emotion in ['Calm', 'Confident', 'Disciplined', 'FOMO', 'Anxious', 'Revenge']
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.entryPrice is number && data.entryPrice >= 0 && data.entryPrice <= 100000000
+        && isValidOptionalNumber(data, 'exitPrice', 0, 100000000)
+        && isValidOptionalNumber(data, 'stopLoss', 0, 100000000)
+        && isValidOptionalNumber(data, 'takeProfit', 0, 100000000)
+        && isValidOptionalNumber(data, 'riskAmountUsdt', 0, 100000000)
+        && data.pnlUsdt is number && data.pnlUsdt >= -100000000 && data.pnlUsdt <= 100000000
+        && data.outcome in ['WIN', 'LOSS', 'BREAKEVEN', 'OPEN']
+        && data.followedPlan is bool
+        && data.mistakes is list
+        && data.mistakes.size() <= 12
+        && (data.mistakes.size() == 0 || (data.mistakes[0] is string && data.mistakes[0].size() <= 48))
+        && data.entryReason is string && data.entryReason.size() <= 1000
+        && data.exitReason is string && data.exitReason.size() <= 1000
+        && data.lesson is string && data.lesson.size() <= 1000
+        && data.mode in ['DEMO', 'LIVE']
+        && data.loggedAt is number && data.loggedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchlistItem(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'symbol', 'market', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'symbol', 'market', 'note', 'targetPrice', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.market in ['CRYPTO', 'US_STOCK', 'ETF', 'NSE', 'FUTURES']
+        && data.note is string && data.note.size() <= 300
+        && isValidOptionalNumber(data, 'targetPrice', 0, 100000000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoadmapTask(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'phase', 'taskKey', 'status', 'ownerNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phase', 'taskKey', 'status', 'ownerNote', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.phase is number && data.phase >= 1 && data.phase <= 6
+        && data.taskKey is string && data.taskKey.size() >= 1 && data.taskKey.size() <= 64
+        && data.taskKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.status in ['completed', 'in_progress', 'planned']
+        && data.ownerNote is string && data.ownerNote.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'actorUid', 'category', 'severity', 'action', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'actorUid', 'category', 'severity', 'action', 'summary', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.category in ['AUTH', 'PERMISSION', 'SUBSCRIPTION', 'USAGE', 'PORTFOLIO', 'SYNC', 'MODE', 'EXPORT', 'SYSTEM', 'COMMS']
+        && data.severity in ['ok', 'warn', 'error']
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 64
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 320
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDayKey(key) {
+      return key is string && key.size() == 10 && key.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidPortfolioSnapshot(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'label',
+          'tradingMode',
+          'displayCurrency',
+          'totalEquityUsdt',
+          'availableUsdt',
+          'kesWalletBalance',
+          'unrealizedPnlUsdt',
+          'realizedPnlTotalUsdt',
+          'openFuturesCount',
+          'spotHoldingsCount',
+          'stockHoldingsCount',
+          'p2pOrdersCount',
+          'holdingsSummaryJson',
+          'snapshotVersion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'label',
+          'tradingMode',
+          'displayCurrency',
+          'totalEquityUsdt',
+          'availableUsdt',
+          'kesWalletBalance',
+          'unrealizedPnlUsdt',
+          'realizedPnlTotalUsdt',
+          'openFuturesCount',
+          'spotHoldingsCount',
+          'stockHoldingsCount',
+          'p2pOrdersCount',
+          'holdingsSummaryJson',
+          'snapshotVersion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.tradingMode in ['DEMO', 'LIVE']
+        && data.displayCurrency in ['USDT', 'USD', 'KES']
+        && data.totalEquityUsdt is number && data.totalEquityUsdt >= 0 && data.totalEquityUsdt <= 1000000000
+        && data.availableUsdt is number && data.availableUsdt >= 0 && data.availableUsdt <= 1000000000
+        && data.kesWalletBalance is number && data.kesWalletBalance >= 0 && data.kesWalletBalance <= 100000000000
+        && data.unrealizedPnlUsdt is number && data.unrealizedPnlUsdt >= -1000000000 && data.unrealizedPnlUsdt <= 1000000000
+        && data.realizedPnlTotalUsdt is number && data.realizedPnlTotalUsdt >= -1000000000 && data.realizedPnlTotalUsdt <= 1000000000
+        && data.openFuturesCount is number && data.openFuturesCount >= 0 && data.openFuturesCount <= 500
+        && data.spotHoldingsCount is number && data.spotHoldingsCount >= 0 && data.spotHoldingsCount <= 500
+        && data.stockHoldingsCount is number && data.stockHoldingsCount >= 0 && data.stockHoldingsCount <= 500
+        && data.p2pOrdersCount is number && data.p2pOrdersCount >= 0 && data.p2pOrdersCount <= 2000
+        && data.holdingsSummaryJson is string && data.holdingsSummaryJson.size() <= 24000
+        && data.snapshotVersion is number && data.snapshotVersion >= 1 && data.snapshotVersion <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSubscription(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'tier',
+          'status',
+          'billingCycle',
+          'autoRenew',
+          'billingStatus',
+          'requestedTier',
+          'paymentMethod',
+          'paymentRef',
+          'adminNote',
+          'priceUsdMonthly',
+          'expiresAtMs',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'tier',
+          'status',
+          'billingCycle',
+          'autoRenew',
+          'billingStatus',
+          'requestedTier',
+          'paymentMethod',
+          'paymentRef',
+          'adminNote',
+          'priceUsdMonthly',
+          'expiresAtMs',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.tier in ['free', 'pro', 'institutional']
+        && data.status in ['active', 'trialing', 'past_due', 'canceled']
+        && data.billingCycle in ['monthly', 'annual']
+        && data.autoRenew is bool
+        && data.billingStatus in ['none', 'pending_review', 'approved', 'rejected']
+        && data.requestedTier in ['none', 'pro', 'institutional']
+        && data.paymentMethod in ['NONE', 'MPESA', 'USDT', 'INVOICE']
+        && data.paymentRef is string && data.paymentRef.size() <= 96
+        && data.adminNote is string && data.adminNote.size() <= 240
+        && data.priceUsdMonthly is number && data.priceUsdMonthly >= 0 && data.priceUsdMonthly <= 100000
+        && data.expiresAtMs is number && data.expiresAtMs >= 0 && data.expiresAtMs <= 9999999999999
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyUsageQuota(data, expectedUid, expectedDayKey) {
+      return data.keys().hasAll([
+          'uid',
+          'dayKey',
+          'aiCalls',
+          'p2pScans',
+          'ordersPlaced',
+          'reportExports',
+          'cloudSyncs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'dayKey',
+          'aiCalls',
+          'p2pScans',
+          'ordersPlaced',
+          'reportExports',
+          'cloudSyncs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && isValidDayKey(data.dayKey)
+        && data.dayKey == expectedDayKey
+        && data.aiCalls is number && data.aiCalls >= 0 && data.aiCalls <= 100000
+        && data.p2pScans is number && data.p2pScans >= 0 && data.p2pScans <= 100000
+        && data.ordersPlaced is number && data.ordersPlaced >= 0 && data.ordersPlaced <= 100000
+        && data.reportExports is number && data.reportExports >= 0 && data.reportExports <= 100000
+        && data.cloudSyncs is number && data.cloudSyncs >= 0 && data.cloudSyncs <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformLaunchConfig(data) {
+      return data.keys().hasAll([
+          'registrationOpen',
+          'maintenanceMode',
+          'requireVerifiedEmail',
+          'defaultTier',
+          'announcementBanner',
+          'freeAiDaily',
+          'freeP2pDaily',
+          'freeOrdersDaily',
+          'proAiDaily',
+          'proP2pDaily',
+          'proOrdersDaily',
+          'instAiDaily',
+          'instP2pDaily',
+          'instOrdersDaily',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'registrationOpen',
+          'maintenanceMode',
+          'requireVerifiedEmail',
+          'defaultTier',
+          'announcementBanner',
+          'freeAiDaily',
+          'freeP2pDaily',
+          'freeOrdersDaily',
+          'proAiDaily',
+          'proP2pDaily',
+          'proOrdersDaily',
+          'instAiDaily',
+          'instP2pDaily',
+          'instOrdersDaily',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.registrationOpen is bool
+        && data.maintenanceMode is bool
+        && data.requireVerifiedEmail is bool
+        && data.defaultTier in ['free', 'pro']
+        && data.announcementBanner is string && data.announcementBanner.size() <= 240
+        && data.freeAiDaily is number && data.freeAiDaily >= 0 && data.freeAiDaily <= 10000
+        && data.freeP2pDaily is number && data.freeP2pDaily >= 0 && data.freeP2pDaily <= 10000
+        && data.freeOrdersDaily is number && data.freeOrdersDaily >= 0 && data.freeOrdersDaily <= 10000
+        && data.proAiDaily is number && data.proAiDaily >= 0 && data.proAiDaily <= 50000
+        && data.proP2pDaily is number && data.proP2pDaily >= 0 && data.proP2pDaily <= 50000
+        && data.proOrdersDaily is number && data.proOrdersDaily >= 0 && data.proOrdersDaily <= 50000
+        && data.instAiDaily is number && data.instAiDaily >= 0 && data.instAiDaily <= 100000
+        && data.instP2pDaily is number && data.instP2pDaily >= 0 && data.instP2pDaily <= 100000
+        && data.instOrdersDaily is number && data.instOrdersDaily >= 0 && data.instOrdersDaily <= 100000
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && isValidId(data.grantedBy)
+        && data.grantedBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupportThread(data, expectedThreadId) {
+      return data.keys().hasAll([
+          'threadId',
+          'uid',
+          'userDisplayName',
+          'category',
+          'status',
+          'severity',
+          'escalationReason',
+          'lastMessagePreview',
+          'escalatedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'threadId',
+          'uid',
+          'userDisplayName',
+          'category',
+          'status',
+          'severity',
+          'escalationReason',
+          'lastMessagePreview',
+          'escalatedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.threadId)
+        && data.threadId == expectedThreadId
+        && isValidId(data.uid)
+        && data.userDisplayName is string && data.userDisplayName.size() >= 1 && data.userDisplayName.size() <= 80
+        && data.category in ['GENERAL', 'BINANCE_SYNC', 'AUTOPILOT', 'P2P_MPESA', 'BILLING', 'SECURITY']
+        && data.status in ['AI_ACTIVE', 'ESCALATED_ADMIN', 'RESOLVED']
+        && data.severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+        && data.escalationReason is string && data.escalationReason.size() <= 300
+        && data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240
+        && data.escalatedAtMs is number && data.escalatedAtMs >= 0 && data.escalatedAtMs <= 9999999999999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportMessage(data, expectedThreadId) {
+      return data.keys().hasAll([
+          'threadId',
+          'ownerUid',
+          'senderUid',
+          'senderRole',
+          'senderName',
+          'body',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'threadId',
+          'ownerUid',
+          'senderUid',
+          'senderRole',
+          'senderName',
+          'body',
+          'createdAt'
+        ])
+        && isValidId(data.threadId)
+        && data.threadId == expectedThreadId
+        && isValidId(data.ownerUid)
+        && isValidId(data.senderUid)
+        && data.senderRole in ['CLIENT', 'AI', 'ADMIN']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminNotification(data) {
+      return data.keys().hasAll([
+          'title',
+          'body',
+          'severity',
+          'targetUid',
+          'actionModule',
+          'createdByUid',
+          'createdByName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title',
+          'body',
+          'severity',
+          'targetUid',
+          'actionModule',
+          'createdByUid',
+          'createdByName',
+          'createdAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1200
+        && data.severity in ['info', 'warning', 'critical', 'success']
+        && isValidId(data.targetUid)
+        && data.actionModule is string && data.actionModule.size() <= 32
+        && isValidId(data.createdByUid)
+        && data.createdByUid == request.auth.uid
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotificationRead(data, expectedUid, expectedNotificationId) {
+      return data.keys().hasAll(['uid', 'notificationId', 'readAt'])
+        && data.keys().hasOnly(['uid', 'notificationId', 'readAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && isValidId(data.notificationId)
+        && data.notificationId == expectedNotificationId
+        && data.readAt is timestamp;
+    }
+
+    function groupParentExists(groupId) {
+      return exists(/databases/$(database)/documents/commGroups/$(groupId));
+    }
+
+    function getGroupVisibility(groupId) {
+      return get(/databases/$(database)/documents/commGroups/$(groupId)).data.visibility;
+    }
+
+    function isGroupMember(groupId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/commGroups/$(groupId)/members/$(request.auth.uid));
+    }
+
+    function isGroupMemberAfter(groupId) {
+      return isSignedIn()
+        && existsAfter(/databases/$(database)/documents/commGroups/$(groupId)/members/$(request.auth.uid));
+    }
+
+    function isValidCommGroup(data, expectedGroupId) {
+      return data.keys().hasAll([
+          'groupId',
+          'name',
+          'description',
+          'visibility',
+          'aiEnabled',
+          'createdByUid',
+          'createdByName',
+          'lastMessagePreview',
+          'memberCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'groupId',
+          'name',
+          'description',
+          'visibility',
+          'aiEnabled',
+          'createdByUid',
+          'createdByName',
+          'lastMessagePreview',
+          'memberCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.groupId)
+        && data.groupId == expectedGroupId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 300
+        && data.visibility in ['PUBLIC', 'INVITE']
+        && data.aiEnabled is bool
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240
+        && data.memberCount is number && data.memberCount >= 0 && data.memberCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommGroupMember(data, expectedGroupId, expectedUid) {
+      return data.keys().hasAll(['groupId', 'uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['groupId', 'uid', 'displayName', 'role', 'joinedAt'])
+        && isValidId(data.groupId)
+        && data.groupId == expectedGroupId
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['MEMBER', 'ADMIN']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidCommGroupMessage(data, expectedGroupId) {
+      return data.keys().hasAll(['groupId', 'senderUid', 'senderRole', 'senderName', 'body', 'createdAt'])
+        && data.keys().hasOnly(['groupId', 'senderUid', 'senderRole', 'senderName', 'body', 'createdAt'])
+        && isValidId(data.groupId)
+        && data.groupId == expectedGroupId
+        && isValidId(data.senderUid)
+        && data.senderRole in ['CLIENT', 'AI', 'ADMIN']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // TRUSTED ADMIN REGISTRY (/admins/{adminUid})
+    // =========================================================================
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminUid)
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid) && adminUid != request.auth.uid;
+    }
+
+    // =========================================================================
+    // GLOBAL PUBLIC LAUNCH CONFIG (/platformConfig/{configId}) — Admin Writable
+    // =========================================================================
+    match /platformConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'launch';
+      allow list: if false;
+      allow create: if isAdmin()
+        && configId == 'launch'
+        && isValidPlatformLaunchConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && configId == 'launch'
+        && isValidPlatformLaunchConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // OPERATIONAL USER PROFILES (/users/{userId}) — NON-PII
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().accountStatus == 'active'
+            && (
+              (incoming().role == 'trader' && incoming().tradingMode == 'DEMO')
+              || (isBootstrapAdmin() && incoming().role == 'admin')
+            )
+          )
+          || isAdmin()
+        );
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner updates personal non-RBAC preferences
+          (isOwner(userId)
+            && existing().accountStatus != 'suspended'
+            && incoming().role == existing().role
+            && incoming().accountStatus == existing().accountStatus
+            && (incoming().tradingMode == 'DEMO' || incoming().tradingMode == existing().tradingMode)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoUrl',
+              'preferredCurrency',
+              'timezone',
+              'experienceLevel',
+              'tradingMode',
+              'onboardingCompleted',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Verified Admin manages role, accountStatus, or mode
+          || (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'role',
+              'accountStatus',
+              'tradingMode',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+
+      // -----------------------------------------------------------------------
+      // ISOLATED PRIVATE PII (/users/{userId}/private/{docId})
+      // -----------------------------------------------------------------------
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && docId == 'info'
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(userId) && incoming().email == request.auth.token.email)
+            || isAdmin()
+          )
+          && userParentExistsOrCreated(userId);
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && docId == 'info'
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(userId)
+              && incoming().email == existing().email
+              && userParentActive(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'phone',
+                'mpesaAlias',
+                'country',
+                'updatedAt'
+              ])
+            )
+            || (isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'email',
+                'phone',
+                'mpesaAlias',
+                'country',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(userId) && docId == 'info';
+      }
+
+      // -----------------------------------------------------------------------
+      // RBAC ACCOUNT PERMISSIONS (/users/{userId}/permissions/{docId})
+      // -----------------------------------------------------------------------
+      match /permissions/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'current' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && docId == 'current'
+          && isValidPermissions(incoming(), userId)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userParentExistsOrCreated(userId)
+          && (
+            // Standard user may only initialize baseline trader permissions
+            (isOwner(userId)
+              && incoming().role == 'trader'
+              && incoming().canSwitchLiveMode == false
+              && incoming().maxLeverageAllowed <= 10
+              && incoming().maxDailyLossUsdt <= 5000
+            )
+            // Verified Admin can initialize any permission profile
+            || isAdmin()
+          );
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && docId == 'current'
+          && isValidPermissions(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().updatedBy == request.auth.uid
+          && userParentExists(userId)
+          && (
+            // Tier 1: Verified Admin can assign role and toggle all capabilities
+            (isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'role',
+                'canTradeSpot',
+                'canTradeFutures',
+                'canTradeStocks',
+                'canTradeP2p',
+                'canUseAiSignals',
+                'canExportReports',
+                'canModifyRiskLimits',
+                'canSwitchLiveMode',
+                'maxLeverageAllowed',
+                'maxDailyLossUsdt',
+                'updatedBy',
+                'updatedAt'
+              ])
+            )
+            // Tier 2: Owner may adjust personal risk limits within safe ceilings
+            || (isOwner(userId)
+              && existing().canModifyRiskLimits == true
+              && incoming().role == existing().role
+              && incoming().maxLeverageAllowed <= 10
+              && incoming().maxDailyLossUsdt <= 5000
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'maxLeverageAllowed',
+                'maxDailyLossUsdt',
+                'updatedBy',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(userId) && docId == 'current';
+      }
+
+      // -----------------------------------------------------------------------
+      // USER-ISOLATED PORTFOLIO SNAPSHOT (/users/{userId}/portfolio/{docId})
+      // -----------------------------------------------------------------------
+      match /portfolio/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'snapshot' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && docId == 'snapshot'
+          && isValidPortfolioSnapshot(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && docId == 'snapshot'
+          && isValidPortfolioSnapshot(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label',
+            'tradingMode',
+            'displayCurrency',
+            'totalEquityUsdt',
+            'availableUsdt',
+            'kesWalletBalance',
+            'unrealizedPnlUsdt',
+            'realizedPnlTotalUsdt',
+            'openFuturesCount',
+            'spotHoldingsCount',
+            'stockHoldingsCount',
+            'p2pOrdersCount',
+            'holdingsSummaryJson',
+            'snapshotVersion',
+            'updatedAt'
+          ]);
+
+        allow delete: if isAdmin() && isValidId(userId) && docId == 'snapshot';
+      }
+
+      // -----------------------------------------------------------------------
+      // NON-ESCALATABLE SUBSCRIPTION (/users/{userId}/subscription/{docId})
+      // -----------------------------------------------------------------------
+      match /subscription/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'current' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && docId == 'current'
+          && isValidUserSubscription(incoming(), userId)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userParentExistsOrCreated(userId)
+          && (
+            // Standard users may ONLY initialize baseline free tier
+            (isOwner(userId)
+              && incoming().tier == 'free'
+              && incoming().status == 'active'
+              && incoming().billingStatus == 'none'
+              && incoming().requestedTier == 'none'
+              && incoming().paymentMethod == 'NONE'
+              && incoming().paymentRef == ''
+              && incoming().adminNote == ''
+              && incoming().priceUsdMonthly == 0
+              && incoming().expiresAtMs == 0
+            )
+            || isAdmin()
+          );
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && docId == 'current'
+          && isValidUserSubscription(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().updatedBy == request.auth.uid
+          && userParentExists(userId)
+          && (
+            // Tier 1: Verified Admin can approve/activate/change any subscription field
+            (isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'tier',
+                'status',
+                'billingCycle',
+                'autoRenew',
+                'billingStatus',
+                'requestedTier',
+                'paymentMethod',
+                'paymentRef',
+                'adminNote',
+                'priceUsdMonthly',
+                'expiresAtMs',
+                'updatedBy',
+                'updatedAt'
+              ])
+            )
+            // Tier 2: Owner may submit an upgrade request or toggle autoRenew (NO self-upgrade)
+            || (isOwner(userId)
+              && userParentActive(userId)
+              && incoming().tier == existing().tier
+              && incoming().status == existing().status
+              && incoming().priceUsdMonthly == existing().priceUsdMonthly
+              && incoming().expiresAtMs == existing().expiresAtMs
+              && incoming().adminNote == existing().adminNote
+              && incoming().billingStatus in ['none', 'pending_review']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'billingCycle',
+                'autoRenew',
+                'billingStatus',
+                'requestedTier',
+                'paymentMethod',
+                'paymentRef',
+                'updatedBy',
+                'updatedAt'
+              ])
+            )
+            // Tier 3: Owner may voluntarily self-downgrade to free tier
+            || (isOwner(userId)
+              && userParentActive(userId)
+              && incoming().tier == 'free'
+              && incoming().priceUsdMonthly == 0
+              && incoming().expiresAtMs == 0
+              && incoming().status == 'active'
+              && incoming().billingStatus == 'none'
+              && incoming().requestedTier == 'none'
+              && incoming().adminNote == existing().adminNote
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'tier',
+                'status',
+                'autoRenew',
+                'billingStatus',
+                'requestedTier',
+                'priceUsdMonthly',
+                'expiresAtMs',
+                'updatedBy',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(userId) && docId == 'current';
+      }
+
+      // -----------------------------------------------------------------------
+      // MONOTONIC DAILY USAGE QUOTAS (/users/{userId}/usage/{dayKey})
+      // -----------------------------------------------------------------------
+      match /usage/{dayKey} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidDayKey(dayKey) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidDayKey(dayKey)
+          && isValidDailyUsageQuota(incoming(), userId, dayKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userParentExistsOrCreated(userId)
+          && (
+            (isOwner(userId)
+              && incoming().aiCalls <= 1
+              && incoming().p2pScans <= 1
+              && incoming().ordersPlaced <= 1
+              && incoming().reportExports <= 1
+              && incoming().cloudSyncs <= 1
+            )
+            || isAdmin()
+          );
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidDayKey(dayKey)
+          && isValidDailyUsageQuota(incoming(), userId, dayKey)
+          && incoming().uid == existing().uid
+          && incoming().dayKey == existing().dayKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userParentExists(userId)
+          && (
+            // Tier 1: Verified Admin may reset or adjust counters
+            (isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'aiCalls',
+                'p2pScans',
+                'ordersPlaced',
+                'reportExports',
+                'cloudSyncs',
+                'updatedAt'
+              ])
+            )
+            // Tier 2: Owner may ONLY increment counters monotonically (+0 or +1 per write)
+            || (isOwner(userId)
+              && userParentActive(userId)
+              && incoming().aiCalls >= existing().aiCalls && incoming().aiCalls <= existing().aiCalls + 1
+              && incoming().p2pScans >= existing().p2pScans && incoming().p2pScans <= existing().p2pScans + 1
+              && incoming().ordersPlaced >= existing().ordersPlaced && incoming().ordersPlaced <= existing().ordersPlaced + 1
+              && incoming().reportExports >= existing().reportExports && incoming().reportExports <= existing().reportExports + 1
+              && incoming().cloudSyncs >= existing().cloudSyncs && incoming().cloudSyncs <= existing().cloudSyncs + 1
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'aiCalls',
+                'p2pScans',
+                'ordersPlaced',
+                'reportExports',
+                'cloudSyncs',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(userId) && isValidDayKey(dayKey);
+      }
+
+      // -----------------------------------------------------------------------
+      // CLOUD TRADES (/users/{userId}/trades/{tradeId}) — Terminal State Locked
+      // -----------------------------------------------------------------------
+      match /trades/{tradeId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(tradeId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(tradeId)
+          && isValidTradeRecord(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(tradeId)
+          && isValidTradeRecord(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().clientTradeId == existing().clientTradeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Owner settles an open NEUTRAL trade into terminal WIN/LOSS
+            (isOwner(userId)
+              && existing().outcome == 'NEUTRAL'
+              && userParentActive(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'exitPrice',
+                'fee',
+                'realizedPnl',
+                'outcome',
+                'note',
+                'updatedAt'
+              ])
+            )
+            // Action 2: Owner updates annotation note only on settled trades
+            || (isOwner(userId)
+              && userParentActive(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'note',
+                'updatedAt'
+              ])
+            )
+            // Action 3: Admin correction override
+            || (isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'exitPrice',
+                'fee',
+                'realizedPnl',
+                'outcome',
+                'note',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(tradeId)
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // CLOUD TRADING JOURNAL (/users/{userId}/journal/{entryId})
+      // -----------------------------------------------------------------------
+      match /journal/{entryId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(entryId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidJournalEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidJournalEntry(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().clientEntryId == existing().clientEntryId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'symbol',
+            'market',
+            'side',
+            'timeframe',
+            'strategy',
+            'emotion',
+            'rating',
+            'entryPrice',
+            'exitPrice',
+            'stopLoss',
+            'takeProfit',
+            'riskAmountUsdt',
+            'pnlUsdt',
+            'outcome',
+            'followedPlan',
+            'mistakes',
+            'entryReason',
+            'exitReason',
+            'lesson',
+            'mode',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // WATCHLISTS (/users/{userId}/watchlists/{itemId})
+      // -----------------------------------------------------------------------
+      match /watchlists/{itemId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWatchlistItem(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWatchlistItem(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'note',
+            'targetPrice',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(itemId)
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 6-PHASE DEVELOPMENT ROADMAP (/users/{userId}/roadmap/{taskId})
+      // -----------------------------------------------------------------------
+      match /roadmap/{taskId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(taskId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isValidRoadmapTask(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isValidRoadmapTask(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().phase == existing().phase
+          && incoming().taskKey == existing().taskKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'ownerNote',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(taskId)
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // IMMUTABLE SECURITY AUDIT LOGS (/users/{userId}/auditLogs/{logId})
+      // -----------------------------------------------------------------------
+      match /auditLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(logId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(logId)
+          && isValidAuditLog(incoming(), userId)
+          && incoming().createdAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentExistsOrCreated(userId);
+
+        allow update, delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // NOTIFICATION READ RECEIPTS (/users/{userId}/notificationReads/{notificationId})
+      // -----------------------------------------------------------------------
+      match /notificationReads/{notificationId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && isValidNotificationRead(incoming(), userId, notificationId)
+          && incoming().readAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentActive(userId);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // LIVE CLIENT <-> ADMIN SUPPORT THREADS (/supportThreads/{threadId})
+    // =========================================================================
+    match /supportThreads/{threadId} {
+      allow get: if isSignedIn() && isValidId(threadId) && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(threadId)
+        && isValidSupportThread(incoming(), threadId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().uid == request.auth.uid
+            && incoming().status in ['AI_ACTIVE', 'ESCALATED_ADMIN']
+            && userParentActive(request.auth.uid)
+          )
+          || isAdmin()
+        );
+
+      allow update: if isVerified()
+        && isValidId(threadId)
+        && isValidSupportThread(incoming(), threadId)
+        && incoming().threadId == existing().threadId
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().uid == request.auth.uid
+            && userParentActive(request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'category',
+              'status',
+              'severity',
+              'escalationReason',
+              'lastMessagePreview',
+              'escalatedAtMs',
+              'updatedAt'
+            ])
+          )
+          || (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'severity',
+              'escalationReason',
+              'lastMessagePreview',
+              'escalatedAtMs',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(threadId);
+
+      // Master-Gated Support Transcript Messages
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(threadId) && isValidId(messageId) && (existing().ownerUid == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && isValidId(threadId) && (existing().ownerUid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isValidSupportMessage(incoming(), threadId)
+          && incoming().createdAt == request.time
+          && (
+            (exists(/databases/$(database)/documents/supportThreads/$(threadId))
+              && get(/databases/$(database)/documents/supportThreads/$(threadId)).data.uid == incoming().ownerUid
+            )
+            || existsAfter(/databases/$(database)/documents/supportThreads/$(threadId))
+          )
+          && (
+            (incoming().ownerUid == request.auth.uid
+              && incoming().senderUid == request.auth.uid
+              && incoming().senderRole in ['CLIENT', 'AI']
+              && userParentActive(request.auth.uid)
+            )
+            || (isAdmin()
+              && incoming().senderUid == request.auth.uid
+              && incoming().senderRole == 'ADMIN'
+            )
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // ADMIN NOTIFICATION CHANNELS (/notifications/{notificationId})
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (existing().targetUid == 'ALL' || existing().targetUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().targetUid == 'ALL' || existing().targetUid == request.auth.uid || isAdmin());
+
+      allow create: if isAdmin()
+        && isValidId(notificationId)
+        && isValidAdminNotification(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    // =========================================================================
+    // LIVE COMMUNICATION GROUPS (/commGroups/{groupId})
+    // =========================================================================
+    match /{path=**}/members/{memberUid} {
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    match /commGroups/{groupId} {
+      allow get: if isSignedIn()
+        && isValidId(groupId)
+        && (existing().visibility == 'PUBLIC' || isAdmin() || isGroupMember(groupId));
+      allow list: if isSignedIn() && (existing().visibility == 'PUBLIC' || isAdmin());
+
+      allow create: if isAdmin()
+        && isValidId(groupId)
+        && isValidCommGroup(incoming(), groupId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(groupId)
+        && isValidCommGroup(incoming(), groupId)
+        && incoming().groupId == existing().groupId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Verified Admin updates room settings, preview, or count
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'description',
+              'visibility',
+              'aiEnabled',
+              'lastMessagePreview',
+              'memberCount',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Active group member updates lastMessagePreview on post
+          || (isGroupMember(groupId)
+            && userParentActive(request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessagePreview',
+              'updatedAt'
+            ])
+          )
+          // Action 3: Public room member count increment/decrement on atomic join/leave
+          || (existing().visibility == 'PUBLIC'
+            && userParentActive(request.auth.uid)
+            && (isGroupMemberAfter(groupId) || isGroupMember(groupId))
+            && (incoming().memberCount == existing().memberCount + 1
+              || incoming().memberCount == existing().memberCount - 1)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberCount',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(groupId);
+
+      // Master-Gated Group Members Subcollection
+      match /members/{memberUid} {
+        allow get: if isSignedIn()
+          && isValidId(groupId)
+          && isValidId(memberUid)
+          && (isOwner(memberUid) || isAdmin() || isGroupMember(groupId));
+        allow list: if isSignedIn()
+          && isValidId(groupId)
+          && (existing().uid == request.auth.uid || isAdmin() || isGroupMember(groupId));
+
+        allow create: if isVerified()
+          && isValidId(groupId)
+          && isValidId(memberUid)
+          && isValidCommGroupMember(incoming(), groupId, memberUid)
+          && incoming().joinedAt == request.time
+          && groupParentExists(groupId)
+          && (
+            (isOwner(memberUid)
+              && incoming().role == 'MEMBER'
+              && getGroupVisibility(groupId) == 'PUBLIC'
+              && userParentActive(request.auth.uid)
+            )
+            || isAdmin()
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerified()
+          && isValidId(groupId)
+          && isValidId(memberUid)
+          && (
+            (isOwner(memberUid) && userParentActive(request.auth.uid))
+            || isAdmin()
+          );
+      }
+
+      // Master-Gated Group Messages Subcollection
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(groupId)
+          && isValidId(messageId)
+          && groupParentExists(groupId)
+          && (getGroupVisibility(groupId) == 'PUBLIC' || isGroupMember(groupId) || isAdmin());
+        allow list: if isSignedIn()
+          && isValidId(groupId)
+          && groupParentExists(groupId)
+          && (getGroupVisibility(groupId) == 'PUBLIC' || isGroupMember(groupId) || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(groupId)
+          && isValidId(messageId)
+          && isValidCommGroupMessage(incoming(), groupId)
+          && incoming().createdAt == request.time
+          && groupParentExists(groupId)
+          && (
+            (isGroupMember(groupId)
+              && incoming().senderUid == request.auth.uid
+              && incoming().senderRole in ['CLIENT', 'AI']
+              && userParentActive(request.auth.uid)
+            )
+            || (isAdmin()
+              && incoming().senderUid == request.auth.uid
+              && incoming().senderRole in ['ADMIN', 'AI']
+            )
+          );
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(groupId) && isValidId(messageId);
+      }
+    }
+  }
+}

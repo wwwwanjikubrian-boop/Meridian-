@@ -1,0 +1,950 @@
+{
+  "entities": {
+    "UserProfilePublic": {
+      "title": "UserProfilePublic",
+      "description": "Non-PII operational trader profile and role metadata. Strictly excludes email, phone, and address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public display name inside the trading workspace."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional HTTPS avatar URL."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "trader", "manager", "admin"],
+          "description": "Assigned RBAC role. Self-registration strictly locked to trader."
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "restricted", "suspended"],
+          "description": "Account lifecycle status. Self-registration strictly locked to active."
+        },
+        "preferredCurrency": {
+          "type": "string",
+          "enum": ["USDT", "USD", "KES"],
+          "description": "Default portfolio display currency."
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "description": "Preferred IANA timezone (defaults to Africa/Nairobi)."
+        },
+        "experienceLevel": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced", "institutional"],
+          "description": "Self-selected trader experience level."
+        },
+        "tradingMode": {
+          "type": "string",
+          "enum": ["DEMO", "LIVE"],
+          "description": "Preferred workspace trading mode."
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether initial registration profile setup has been finished."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp of registration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "accountStatus",
+        "preferredCurrency",
+        "timezone",
+        "experienceLevel",
+        "tradingMode",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated PII document stored under /users/{userId}/private/info. Readable only by owner or verified admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "mpesaAlias": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "country", "createdAt", "updatedAt"]
+    },
+    "AccountPermissions": {
+      "title": "AccountPermissions",
+      "description": "Granular RBAC trading capabilities and risk limits stored at /users/{userId}/permissions/current.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "trader", "manager", "admin"]
+        },
+        "canTradeSpot": { "type": "boolean" },
+        "canTradeFutures": { "type": "boolean" },
+        "canTradeStocks": { "type": "boolean" },
+        "canTradeP2p": { "type": "boolean" },
+        "canUseAiSignals": { "type": "boolean" },
+        "canExportReports": { "type": "boolean" },
+        "canModifyRiskLimits": { "type": "boolean" },
+        "canSwitchLiveMode": { "type": "boolean" },
+        "maxLeverageAllowed": { "type": "number" },
+        "maxDailyLossUsdt": { "type": "number" },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "role",
+        "canTradeSpot",
+        "canTradeFutures",
+        "canTradeStocks",
+        "canTradeP2p",
+        "canUseAiSignals",
+        "canExportReports",
+        "canModifyRiskLimits",
+        "canSwitchLiveMode",
+        "maxLeverageAllowed",
+        "maxDailyLossUsdt",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudTradeRecord": {
+      "title": "CloudTradeRecord",
+      "description": "User-scoped executed trade persisted to Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientTradeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["FUTURES", "SPOT", "STOCKS", "P2P", "TRANSFER"]
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "side": {
+          "type": "string",
+          "enum": ["LONG", "SHORT", "BUY", "SELL", "DEPOSIT", "WITHDRAW"]
+        },
+        "quantity": { "type": "number" },
+        "entryPrice": { "type": "number" },
+        "exitPrice": { "type": "number" },
+        "leverage": { "type": "number" },
+        "notional": { "type": "number" },
+        "fee": { "type": "number" },
+        "realizedPnl": { "type": "number" },
+        "outcome": {
+          "type": "string",
+          "enum": ["WIN", "LOSS", "NEUTRAL"]
+        },
+        "env": {
+          "type": "string",
+          "enum": ["demo", "testnet", "mainnet"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "executedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "clientTradeId",
+        "category",
+        "symbol",
+        "side",
+        "quantity",
+        "entryPrice",
+        "notional",
+        "fee",
+        "realizedPnl",
+        "outcome",
+        "env",
+        "executedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudJournalEntry": {
+      "title": "CloudJournalEntry",
+      "description": "User-scoped trade journal entry with entry/exit reasons and bounded mistake tags.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientEntryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "market": { "type": "string", "enum": ["FUTURES", "SPOT", "STOCKS", "P2P"] },
+        "side": { "type": "string", "enum": ["LONG", "SHORT", "BUY", "SELL"] },
+        "timeframe": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "strategy": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "emotion": { "type": "string", "enum": ["Calm", "Confident", "Disciplined", "FOMO", "Anxious", "Revenge"] },
+        "rating": { "type": "number" },
+        "entryPrice": { "type": "number" },
+        "exitPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "takeProfit": { "type": "number" },
+        "riskAmountUsdt": { "type": "number" },
+        "pnlUsdt": { "type": "number" },
+        "outcome": { "type": "string", "enum": ["WIN", "LOSS", "BREAKEVEN", "OPEN"] },
+        "followedPlan": { "type": "boolean" },
+        "mistakes": { "type": "array", "description": "Bounded up to 12 string mistake tags." },
+        "entryReason": { "type": "string", "maxLength": 1000 },
+        "exitReason": { "type": "string", "maxLength": 1000 },
+        "lesson": { "type": "string", "maxLength": 1000 },
+        "mode": { "type": "string", "enum": ["DEMO", "LIVE"] },
+        "loggedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "clientEntryId",
+        "symbol",
+        "market",
+        "side",
+        "timeframe",
+        "strategy",
+        "emotion",
+        "rating",
+        "entryPrice",
+        "pnlUsdt",
+        "outcome",
+        "followedPlan",
+        "mistakes",
+        "entryReason",
+        "exitReason",
+        "lesson",
+        "mode",
+        "loggedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudWatchlistItem": {
+      "title": "CloudWatchlistItem",
+      "description": "User-scoped watchlist symbol across Crypto, US Stocks/ETFs, and NSE Kenya.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "market": { "type": "string", "enum": ["CRYPTO", "US_STOCK", "ETF", "NSE", "FUTURES"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "targetPrice": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "symbol", "market", "note", "createdAt", "updatedAt"]
+    },
+    "RoadmapTaskState": {
+      "title": "RoadmapTaskState",
+      "description": "Per-user 6-phase development roadmap milestone status & notes.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phase": { "type": "number" },
+        "taskKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "in_progress", "planned"]
+        },
+        "ownerNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "phase", "taskKey", "status", "ownerNote", "createdAt", "updatedAt"]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Immutable append-only security, auth, export, and permission change audit record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["AUTH", "PERMISSION", "SUBSCRIPTION", "USAGE", "PORTFOLIO", "SYNC", "MODE", "EXPORT", "SYSTEM", "COMMS"]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["ok", "warn", "error"]
+        },
+        "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "actorUid", "category", "severity", "action", "summary", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin registry granting RBAC role management permissions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "CloudPortfolioSnapshot": {
+      "title": "CloudPortfolioSnapshot",
+      "description": "User-isolated cloud portfolio snapshot stored at /users/{userId}/portfolio/snapshot containing aggregate valuation and compact serialized holdings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tradingMode": {
+          "type": "string",
+          "enum": ["DEMO", "LIVE"]
+        },
+        "displayCurrency": {
+          "type": "string",
+          "enum": ["USDT", "USD", "KES"]
+        },
+        "totalEquityUsdt": { "type": "number" },
+        "availableUsdt": { "type": "number" },
+        "kesWalletBalance": { "type": "number" },
+        "unrealizedPnlUsdt": { "type": "number" },
+        "realizedPnlTotalUsdt": { "type": "number" },
+        "openFuturesCount": { "type": "number" },
+        "spotHoldingsCount": { "type": "number" },
+        "stockHoldingsCount": { "type": "number" },
+        "p2pOrdersCount": { "type": "number" },
+        "holdingsSummaryJson": {
+          "type": "string",
+          "maxLength": 24000,
+          "description": "Compact bounded JSON snapshot of user holdings for cross-device restore."
+        },
+        "snapshotVersion": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "label",
+        "tradingMode",
+        "displayCurrency",
+        "totalEquityUsdt",
+        "availableUsdt",
+        "kesWalletBalance",
+        "unrealizedPnlUsdt",
+        "realizedPnlTotalUsdt",
+        "openFuturesCount",
+        "spotHoldingsCount",
+        "stockHoldingsCount",
+        "p2pOrdersCount",
+        "holdingsSummaryJson",
+        "snapshotVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Per-user subscription plan, billing status, and upgrade request stored at /users/{userId}/subscription/current. Only verified admins may activate paid tiers.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["free", "pro", "institutional"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "trialing", "past_due", "canceled"]
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["monthly", "annual"]
+        },
+        "autoRenew": { "type": "boolean" },
+        "billingStatus": {
+          "type": "string",
+          "enum": ["none", "pending_review", "approved", "rejected"]
+        },
+        "requestedTier": {
+          "type": "string",
+          "enum": ["none", "pro", "institutional"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["NONE", "MPESA", "USDT", "INVOICE"]
+        },
+        "paymentRef": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "priceUsdMonthly": { "type": "number" },
+        "expiresAtMs": { "type": "number" },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "tier",
+        "status",
+        "billingCycle",
+        "autoRenew",
+        "billingStatus",
+        "requestedTier",
+        "paymentMethod",
+        "paymentRef",
+        "adminNote",
+        "priceUsdMonthly",
+        "expiresAtMs",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyUsageQuota": {
+      "title": "DailyUsageQuota",
+      "description": "Monotonically increasing daily usage counter per user stored at /users/{userId}/usage/{dayKey} (YYYY-MM-DD in EAT). Only admins may reset counters.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "aiCalls": { "type": "number" },
+        "p2pScans": { "type": "number" },
+        "ordersPlaced": { "type": "number" },
+        "reportExports": { "type": "number" },
+        "cloudSyncs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "dayKey",
+        "aiCalls",
+        "p2pScans",
+        "ordersPlaced",
+        "reportExports",
+        "cloudSyncs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlatformLaunchConfig": {
+      "title": "PlatformLaunchConfig",
+      "description": "Global public-launch settings and tier daily quota caps stored at /platformConfig/launch. Readable by authenticated users, writable strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "registrationOpen": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "requireVerifiedEmail": { "type": "boolean" },
+        "defaultTier": {
+          "type": "string",
+          "enum": ["free", "pro"]
+        },
+        "announcementBanner": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "freeAiDaily": { "type": "number" },
+        "freeP2pDaily": { "type": "number" },
+        "freeOrdersDaily": { "type": "number" },
+        "proAiDaily": { "type": "number" },
+        "proP2pDaily": { "type": "number" },
+        "proOrdersDaily": { "type": "number" },
+        "instAiDaily": { "type": "number" },
+        "instP2pDaily": { "type": "number" },
+        "instOrdersDaily": { "type": "number" },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "registrationOpen",
+        "maintenanceMode",
+        "requireVerifiedEmail",
+        "defaultTier",
+        "announcementBanner",
+        "freeAiDaily",
+        "freeP2pDaily",
+        "freeOrdersDaily",
+        "proAiDaily",
+        "proP2pDaily",
+        "proOrdersDaily",
+        "instAiDaily",
+        "instP2pDaily",
+        "instOrdersDaily",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "SupportThread": {
+      "title": "SupportThread",
+      "description": "Live Client <-> Admin support thread conducted initially by AI and escalated to human Admin when severe or unresolved.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userDisplayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": {
+          "type": "string",
+          "enum": ["GENERAL", "BINANCE_SYNC", "AUTOPILOT", "P2P_MPESA", "BILLING", "SECURITY"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AI_ACTIVE", "ESCALATED_ADMIN", "RESOLVED"]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+        },
+        "escalationReason": { "type": "string", "maxLength": 300 },
+        "lastMessagePreview": { "type": "string", "maxLength": 240 },
+        "escalatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "threadId",
+        "uid",
+        "userDisplayName",
+        "category",
+        "status",
+        "severity",
+        "escalationReason",
+        "lastMessagePreview",
+        "escalatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Immutable message inside /supportThreads/{threadId}/messages/{messageId}. Admin replies strictly verified via isAdmin().",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["CLIENT", "AI", "ADMIN"]
+        },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "ownerUid", "senderUid", "senderRole", "senderName", "body", "createdAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Global or client-targeted notification broadcast published strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "severity": {
+          "type": "string",
+          "enum": ["info", "warning", "critical", "success"]
+        },
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actionModule": { "type": "string", "maxLength": 32 },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "severity", "targetUid", "actionModule", "createdByUid", "createdByName", "createdAt"]
+    },
+    "NotificationReadReceipt": {
+      "title": "NotificationReadReceipt",
+      "description": "Per-user read receipt under /users/{userId}/notificationReads/{notificationId}.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notificationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "notificationId", "readAt"]
+    },
+    "CommGroup": {
+      "title": "CommGroup",
+      "description": "Live multi-user communication group room created by Admins where Clients, Admins, and AI interact.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "visibility": {
+          "type": "string",
+          "enum": ["PUBLIC", "INVITE"]
+        },
+        "aiEnabled": { "type": "boolean" },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastMessagePreview": { "type": "string", "maxLength": 240 },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "name",
+        "description",
+        "visibility",
+        "aiEnabled",
+        "createdByUid",
+        "createdByName",
+        "lastMessagePreview",
+        "memberCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommGroupMember": {
+      "title": "CommGroupMember",
+      "description": "Member record stored under /commGroups/{groupId}/members/{memberUid}.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": {
+          "type": "string",
+          "enum": ["MEMBER", "ADMIN"]
+        },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "uid", "displayName", "role", "joinedAt"]
+    },
+    "CommGroupMessage": {
+      "title": "CommGroupMessage",
+      "description": "Immutable group chat message from CLIENT, ADMIN, or AI under /commGroups/{groupId}/messages/{messageId}.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["CLIENT", "AI", "ADMIN"]
+        },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "senderUid", "senderRole", "senderName", "body", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfilePublic" },
+      "description": "Operational trader profile (no PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated private PII document (docId: 'info')."
+    },
+    "/users/{userId}/permissions/{docId}": {
+      "schema": { "$ref": "#/entities/AccountPermissions" },
+      "description": "Granular RBAC permissions and leverage guardrails (docId: 'current')."
+    },
+    "/users/{userId}/portfolio/{docId}": {
+      "schema": { "$ref": "#/entities/CloudPortfolioSnapshot" },
+      "description": "User-isolated cloud portfolio snapshot (docId: 'snapshot')."
+    },
+    "/users/{userId}/subscription/{docId}": {
+      "schema": { "$ref": "#/entities/UserSubscription" },
+      "description": "User subscription plan & billing upgrade request (docId: 'current')."
+    },
+    "/users/{userId}/usage/{dayKey}": {
+      "schema": { "$ref": "#/entities/DailyUsageQuota" },
+      "description": "Monotonic per-user daily usage quota counters keyed by YYYY-MM-DD (EAT)."
+    },
+    "/users/{userId}/trades/{tradeId}": {
+      "schema": { "$ref": "#/entities/CloudTradeRecord" },
+      "description": "User-owned executed trade history synced to cloud."
+    },
+    "/users/{userId}/journal/{entryId}": {
+      "schema": { "$ref": "#/entities/CloudJournalEntry" },
+      "description": "User-owned trading journal reviews with entry/exit reasons."
+    },
+    "/users/{userId}/watchlists/{itemId}": {
+      "schema": { "$ref": "#/entities/CloudWatchlistItem" },
+      "description": "User-owned cross-market watchlist symbols."
+    },
+    "/users/{userId}/roadmap/{taskId}": {
+      "schema": { "$ref": "#/entities/RoadmapTaskState" },
+      "description": "Per-user 6-phase development roadmap milestone states."
+    },
+    "/users/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditLog" },
+      "description": "Immutable append-only security and permission audit logs."
+    },
+    "/users/{userId}/notificationReads/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationReadReceipt" },
+      "description": "Per-user notification read receipts."
+    },
+    "/supportThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/SupportThread" },
+      "description": "Live AI-first Client <-> Admin support tickets with human escalation."
+    },
+    "/supportThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Immutable transcript messages inside a support thread."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Global ('ALL') or client-targeted notification announcements written by verified admins."
+    },
+    "/commGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/CommGroup" },
+      "description": "Live public or invite-only Client + Admin + AI group communication rooms."
+    },
+    "/commGroups/{groupId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CommGroupMember" },
+      "description": "Group membership documents enforcing instant synchronous sub-resource access control."
+    },
+    "/commGroups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CommGroupMessage" },
+      "description": "Immutable messages inside a live communication group room."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted database-backed administrator registry."
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformLaunchConfig" },
+      "description": "Global public-launch settings and tier quota caps (configId: 'launch')."
+    }
+  }
+}
